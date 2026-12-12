@@ -37,7 +37,9 @@ const DATA_DIR = path.join(STORAGE_ROOT, 'data');
 const SIG_DIR = path.join(STORAGE_ROOT, 'signatures');
 const PDF_DIR = path.join(STORAGE_ROOT, 'pdfs');
 const DATA_FILE = path.join(DATA_DIR, 'data.json');
-if (!isCloudflareWorker) [DATA_DIR, SIG_DIR, PDF_DIR].forEach(dir => fs.mkdirSync(dir, { recursive: true }));
+// Cloudflare's VFS keeps /tmp writable per isolate; create the same working
+// directories used by image and report handling before any request arrives.
+[DATA_DIR, SIG_DIR, PDF_DIR].forEach(dir => fs.mkdirSync(dir, { recursive: true }));
 
 function sendPublicFile(req, res, filename, status = 200) {
   if (isCloudflareWorker) {
