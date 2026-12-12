@@ -8,9 +8,14 @@ find_additional_modules = true
 type = "Data"
 globs = ["public/**/*.jpg", "public/**/*.png", "templates/**/*.xlsx"]
 
+[[rules]]
+type = "Text"
+globs = ["public/**/*.css", "public/**/*.svg"]
+
 [assets]
 directory = "./public"
 binding = "ASSETS"
+run_worker_first = true
 
 [vars]
 CAMFED_CLOUDFLARE_WORKERS = "1"
