@@ -18,6 +18,7 @@ if (fs.existsSync(envPath)) {
 }
 
 const app = express();
+const isCloudflareWorker = process.env.CAMFED_CLOUDFLARE_WORKERS === '1';
 const PORT = Number(process.env.PORT || 3000);
 const ADMIN_USERNAME = process.env.ADMIN_USERNAME || 'admin';
 const ADMIN_PASSWORD = process.env.ADMIN_PASSWORD || 'ChangeThisPassword123!';
@@ -33,9 +34,10 @@ const DATA_DIR = path.join(STORAGE_ROOT, 'data');
 const SIG_DIR = path.join(STORAGE_ROOT, 'signatures');
 const PDF_DIR = path.join(STORAGE_ROOT, 'pdfs');
 const DATA_FILE = path.join(DATA_DIR, 'data.json');
-[DATA_DIR, SIG_DIR, PDF_DIR].forEach(dir => fs.mkdirSync(dir, { recursive: true }));
+if (!isCloudflareWorker) [DATA_DIR, SIG_DIR, PDF_DIR].forEach(dir => fs.mkdirSync(dir, { recursive: true }));
 
 function loadLegacyData() {
+  if (isCloudflareWorker) return { nextEventId: 1, nextAttendeeId: 1, events: [], attendees: [] };
   if (!fs.existsSync(DATA_FILE)) return { nextEventId: 1, nextAttendeeId: 1, events: [], attendees: [] };
   try {
     const d = JSON.parse(fs.readFileSync(DATA_FILE, 'utf8'));
@@ -227,6 +229,7 @@ async function makeQrPdfBuffer(event, link) {
 app.use(express.json({ limit: '15mb' }));
 app.use(express.urlencoded({ extended: true }));
 const databaseReady = db.initializeDatabase(loadLegacyData());
+app.locals.databaseReady = databaseReady;
 let databaseInitializationError = null;
 databaseReady.catch(err => { databaseInitializationError = err; });
 app.use((req, res, next) => {
@@ -776,6 +779,7 @@ let server;
 // Local installations still start their own HTTP listener below.
 module.exports = app;
 databaseReady.then(async () => {
+  if (isCloudflareWorker) return;
   await cleanupExpiredAttendees().catch(err => console.error('Initial attendee retention cleanup failed:', err.message));
   setInterval(() => cleanupExpiredAttendees().catch(err => console.error('Attendee retention check failed:', err.message)), RETENTION_CHECK_INTERVAL_MS).unref();
   if (process.env.VERCEL) return;
@@ -784,7 +788,10 @@ databaseReady.then(async () => {
   console.error('Could not initialize Neon database:', err.message);
   // A serverless function can still serve /api/test and report the database
   // failure. Local mode has no useful listener if initialization failed.
-  if (!process.env.VERCEL) process.exitCode = 1;
+  if (!process.env.VERCEL && !isCloudflareWorker) process.exitCode = 1;
 });
 function shutdown(){if (server) server.close(()=>process.exit(0)); else process.exit(0);}
-process.on('SIGINT',shutdown);process.on('SIGTERM',shutdown);
+if (!isCloudflareWorker) {
+  process.on('SIGINT',shutdown);
+  process.on('SIGTERM',shutdown);
+}

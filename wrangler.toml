@@ -8,6 +8,7 @@ directory = "./public"
 binding = "ASSETS"
 
 [vars]
+CAMFED_CLOUDFLARE_WORKERS = "1"
 # Set a canonical production URL here after attaching the intended domain.
 # PUBLIC_BASE_URL = "https://attendance.example.org"
 
