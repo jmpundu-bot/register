@@ -240,16 +240,34 @@ async function makeQrPdfBuffer(event, link) {
 
 app.use(express.json({ limit: '15mb' }));
 app.use(express.urlencoded({ extended: true }));
-const databaseReady = db.initializeDatabase(loadLegacyData());
-app.locals.databaseReady = databaseReady;
+let databaseReady = null;
 let databaseInitializationError = null;
-databaseReady.catch(err => { databaseInitializationError = err; });
+let lastDatabaseInitializationAttempt = 0;
+const DATABASE_RETRY_DELAY_MS = 15000;
+function ensureDatabase() {
+  if (databaseReady) return databaseReady;
+  if (databaseInitializationError && Date.now() - lastDatabaseInitializationAttempt < DATABASE_RETRY_DELAY_MS) {
+    return Promise.reject(databaseInitializationError);
+  }
+  lastDatabaseInitializationAttempt = Date.now();
+  databaseReady = db.initializeDatabase(loadLegacyData()).then(() => {
+    databaseInitializationError = null;
+  }).catch(err => {
+    databaseInitializationError = err;
+    databaseReady = null;
+    throw err;
+  });
+  return databaseReady;
+}
+app.locals.ensureDatabase = ensureDatabase;
 app.use((req, res, next) => {
   // Serve pages and static files even if Neon schema initialization is
   // unavailable. The primary administrator's login/session checks also work
   // without a database round trip; other database-backed API routes wait here.
-  if (!req.path.startsWith('/api/') || ['/api/test', '/api/admin/login', '/api/admin/me', '/api/admin/logout'].includes(req.path)) return next();
-  databaseReady.then(() => next(), next);
+  const databaseApi = req.path.startsWith('/api/') && !['/api/test', '/api/admin/login', '/api/admin/me', '/api/admin/logout'].includes(req.path);
+  const registrationPage = req.path === '/register' || req.path.startsWith('/register/');
+  if (!databaseApi && !registrationPage) return next();
+  ensureDatabase().then(() => next(), next);
 });
 app.get('/api/test', async (req, res) => {
   if (!process.env.DATABASE_URL?.trim()) {
@@ -263,6 +281,23 @@ app.get('/api/test', async (req, res) => {
 
   try {
     await getSql()`SELECT 1`;
+    try {
+      await ensureDatabase();
+    } catch (schemaErr) {
+      const schemaErrorCode = schemaErr.code || schemaErr.cause?.code || 'UNKNOWN';
+      const message = String(schemaErr.message || '').toLowerCase();
+      const schemaErrorHint = /duplicate key|unique constraint/.test(message)
+        ? 'Existing duplicate records block a required uniqueness constraint.'
+        : /permission denied|must be owner|insufficient privilege/.test(message)
+          ? 'The database role lacks permission to initialize the application schema.'
+          : /does not exist|undefined table|undefined column/.test(message)
+            ? 'The database schema does not match the application schema.'
+            : /timeout|fetch failed|connection/.test(message)
+              ? 'The database schema request failed to connect reliably.'
+              : 'Schema setup failed; inspect the Worker runtime logs.';
+      console.error('Neon schema initialization failed:', schemaErr.message);
+      return res.status(503).json({ ok: false, database: 'connected', schema: 'initialization failed', schemaErrorCode, schemaErrorHint, objectStorage: 'not checked', error: 'Neon is reachable, but application schema initialization failed.' });
+    }
     const schema = databaseInitializationError ? 'initialization failed' : 'ready';
     const schemaErrorCode = databaseInitializationError ? (databaseInitializationError.code || 'UNKNOWN') : null;
     const schemaErrorHint = databaseInitializationError
@@ -802,8 +837,8 @@ let server;
 // Vercel detects and invokes the exported Express app as a serverless function.
 // Local installations still start their own HTTP listener below.
 module.exports = app;
-databaseReady.then(async () => {
-  if (isCloudflareWorker) return;
+if (!isCloudflareWorker) {
+  ensureDatabase().then(async () => {
   await cleanupExpiredAttendees().catch(err => console.error('Initial attendee retention cleanup failed:', err.message));
   setInterval(() => cleanupExpiredAttendees().catch(err => console.error('Attendee retention check failed:', err.message)), RETENTION_CHECK_INTERVAL_MS).unref();
   if (process.env.VERCEL) return;
@@ -813,7 +848,8 @@ databaseReady.then(async () => {
   // A serverless function can still serve /api/test and report the database
   // failure. Local mode has no useful listener if initialization failed.
   if (!process.env.VERCEL && !isCloudflareWorker) process.exitCode = 1;
-});
+  });
+}
 function shutdown(){if (server) server.close(()=>process.exit(0)); else process.exit(0);}
 if (!isCloudflareWorker) {
   process.on('SIGINT',shutdown);

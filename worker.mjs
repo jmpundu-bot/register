@@ -3,9 +3,8 @@
 import { handleAsNodeRequest } from 'cloudflare:node';
 import app from './server.js';
 
-// httpServerHandler requires the Node HTTP server to be listening before the
-// fetch bridge accepts requests. Wait for schema initialization first.
-await app.locals.databaseReady.catch(() => {});
+// Start the Node HTTP bridge during Worker initialization. Database schema
+// setup is deferred until an actual request has a live Worker context.
 app.listen(3000, '0.0.0.0');
 
 export default {
