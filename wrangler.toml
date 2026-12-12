@@ -7,10 +7,12 @@ find_additional_modules = true
 [[rules]]
 type = "Data"
 globs = ["public/**/*.jpg", "public/**/*.png", "templates/**/*.xlsx"]
+fallthrough = false
 
 [[rules]]
 type = "Text"
 globs = ["public/**/*.css", "public/**/*.svg"]
+fallthrough = false
 
 [assets]
 directory = "./public"

@@ -7,6 +7,7 @@ const db = require('./lib/db');
 const { getSql } = db;
 const neonStorage = require('./lib/neon-storage');
 const { createEprfWorkbook } = require('./lib/eprf-xlsx');
+const { generateAttendancePdf } = require('./lib/attendance-pdf');
 // Use the project working directory in Node and the Worker VFS working
 // directory (/bundle) in Cloudflare. Avoid __dirname, which Wrangler's bundle
 // validator treats as an unresolved global.
@@ -651,106 +652,33 @@ app.delete('/api/admin/attendees/:id', requireAdmin, async (req,res) => {
   res.json({message:'Attendee deleted.'});
 });
 
-function fitText(doc,text,x,y,width,options={}){
-  const size=options.size||7;
-  doc.font(options.font||'Helvetica').fontSize(size);
-  doc.text(String(text??''),x,y,{width,height:options.height||20,ellipsis:true,align:options.align||'left',lineBreak:false,continued:false});
+async function makePdf(event, attendees) {
+  const logoPath = path.join(PUBLIC_DIR, 'images', 'camfed-logo.png');
+  const logoBuffer = globalThis.CAMFED_PDF_LOGO || (fs.existsSync(logoPath) ? fs.readFileSync(logoPath) : null);
+  return generateAttendancePdf(event, attendees, { logoBuffer, getImage: getStoredImage });
 }
-async function makePdf(event,attendees){
-  const doc=new PDFDocument({size:'A4',layout:'landscape',margins:{top:28,bottom:28,left:28,right:28},bufferPages:true});
-  const chunks=[];
-  doc.on('data',chunk=>chunks.push(chunk));
-  const pdfReady=new Promise((resolve,reject)=>{
-    doc.once('end',()=>resolve(Buffer.concat(chunks)));
-    doc.once('error',reject);
-  });
-  const logoPath=path.join(PUBLIC_DIR,'images','camfed-logo.png');
+async function sendAttendancePdf(res, eventId, province) {
+  try {
+    const event = await db.getEventById(eventId, province);
+    if (!event) return res.status(404).json({ error: 'Event not found in this province.' });
+    const attendees = await attendeesForEvent(event.id);
+    if (!attendees.length) return res.status(400).json({ error: 'No attendee details are available yet, so an attendance PDF cannot be generated.' });
 
-  // A4 landscape printable width = 842 - 56 = 786 points.
-  // All 12 columns total exactly 786 points, including the live photo.
-  const cols=[22,80,92,34,55,68,50,52,48,65,100,120];
-  const headers=['No.','Full Name','Email Address','Gender','Designation','Organisation','Phone','NRC Number','District','Mobile Name','Signature','Live Photo'];
-  const tableX=28, pageBottom=535, headerH=20, rowH=21, rowsPerPage=20;
-
-  function pageWatermark(){
-    if(!fs.existsSync(logoPath)) return;
-    doc.save();
-    doc.opacity(0.08);
-    doc.image(logoPath,170,180,{fit:[650,325],align:'center',valign:'center'});
-    doc.restore();
+    const safeSlug = String(event.slug || `event-${event.id}`).replace(/[^a-z0-9-]/gi, '_');
+    const pdf = await makePdf(event, attendees);
+    res.status(200);
+    res.setHeader('Content-Type', 'application/pdf');
+    res.setHeader('Content-Disposition', `attachment; filename="${safeSlug}-attendance.pdf"`);
+    res.setHeader('Cache-Control', 'private, no-store');
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    return res.send(pdf);
+  } catch (error) {
+    console.error(`Attendance PDF failed for event ${eventId}:`, error?.stack || error);
+    if (res.headersSent) return;
+    return res.status(500).json({ error: 'PDF generation failed. Please try again.' });
   }
-  function pageHeader(){
-    pageWatermark();
-    if(fs.existsSync(logoPath)) {
-      // Preserve the original register logo and place the supplementary mark
-      // in the unused far-right strip of the header.
-      doc.image(logoPath,28,22,{fit:[115,45]});
-    }
-    doc.font('Helvetica-Bold').fontSize(16).text('CAMFED ATTENDANCE REGISTER',155,28,{width:600,align:'center'});
-    doc.font('Helvetica').fontSize(9).text(event.name,155,49,{width:600,align:'center'});
-    doc.fontSize(8).text(`Province: ${event.province || 'Lusaka'}    Date: ${event.date}    Venue: ${event.venue}    Total: ${attendees.length}`,155,64,{width:600,align:'center'});
-    doc.font('Helvetica-Bold').fontSize(6).fillColor('#087742').text('Learn, Thrive & Lead for Change',760,47,{width:54,align:'center'}).fillColor('#000000');
-    let x=tableX;
-    headers.forEach((h,i)=>{
-      doc.rect(x,82,cols[i],headerH).stroke();
-      fitText(doc,h,x+2,87,cols[i]-4,{font:'Helvetica-Bold',size:5.8,height:10,align:'center'});
-      x+=cols[i];
-    });
-  }
-
-  let y=102;
-  let rowOnPage=0;
-  pageHeader();
-  for (const [index, a] of attendees.entries()) {
-    if(rowOnPage >= rowsPerPage || y+rowH>pageBottom){doc.addPage();pageHeader();y=102;rowOnPage=0;}
-    // All registered details are kept on ONE horizontal row for each person.
-    const vals=[
-      index+1,
-      a.full_name,
-      a.email_address,
-      a.gender,
-      a.designation,
-      a.organisation,
-      a.phone_number,
-      a.nrc_number,
-      a.district,
-      a.mobile_registered_name,
-      '',
-      ''
-    ];
-    let x=tableX;
-    for (const [i, v] of vals.entries()) {
-      doc.rect(x,y,cols[i],rowH).stroke();
-      if(i===10){
-        if(a.signature_file) {
-          try { doc.image(await getStoredImage(a.signature_file),x+4,y+4,{fit:[cols[i]-8,rowH-8],align:'center',valign:'center'}); }
-          catch(imageErr) { console.error('Skipping unreadable signature image for attendee',a.id,imageErr.message); }
-        }
-      } else if(i===11){
-        if(a.photo_file) {
-          try { doc.image(await getStoredImage(a.photo_file),x+4,y+2,{fit:[cols[i]-8,rowH-4],align:'center',valign:'center'}); }
-          catch(imageErr) { console.error('Skipping unreadable live photo for attendee',a.id,imageErr.message); }
-        }
-      } else {
-        fitText(doc,v,x+2,y+5,cols[i]-4,{size:i===1||i===2?5.2:5.5,height:11,align:i===0?'center':'left'});
-      }
-      x+=cols[i];
-    }
-    y+=rowH;
-    rowOnPage++;
-  }
-
-  const range=doc.bufferedPageRange();
-  for(let i=range.start;i<range.start+range.count;i++){
-    doc.switchToPage(i);
-    // Keep the footer above PDFKit's bottom-margin boundary (567pt). Writing
-    // at 570pt caused PDFKit to append an otherwise empty page at doc.end().
-    doc.font('Helvetica').fontSize(7).text(`CAMFED Attendance Register  |  Page ${i+1} of ${range.count}`,28,550,{width:785,align:'center'});
-  }
-  doc.end();
-  return pdfReady;
 }
-app.get('/api/admin/events/:id/pdf',requireAdmin,async(req,res)=>{const province=provinceForRequest(req);const e=province&&await db.getEventById(req.params.id,province);if(!e)return res.status(404).json({error:'Event not found in this province.'});const a=await attendeesForEvent(e.id);if(!a.length)return res.status(400).json({error:'No attendee details are available yet, so an attendance PDF cannot be generated.'});const safe=e.slug.replace(/[^a-z0-9-]/gi,'_');try{const pdf=await makePdf(e,a);res.type('application/pdf').attachment(`${safe}-attendance.pdf`).send(pdf);}catch(err){console.error(err);res.status(500).json({error:'PDF generation failed.'});}});
+app.get('/api/admin/events/:id/pdf', requireAdmin, async (req, res) => sendAttendancePdf(res, req.params.id, provinceForRequest(req)));
 
 // Provincial-user API: this namespace accepts only the independent user session.
 app.get('/api/user/events', requireUser, async (req,res) => res.json(await db.listEvents(req.auth.province)));
@@ -806,13 +734,7 @@ app.delete('/api/user/attendees/:id', requireUser, async (req,res) => {
   res.json({message:'Attendee deleted.'});
 });
 app.get('/api/user/events/:id/pdf', requireUser, async (req,res) => {
-  const event = await db.getEventById(req.params.id,req.auth.province);
-  if (!event) return res.status(404).json({error:'Event not found in your province.'});
-  const attendees = await attendeesForEvent(event.id);
-  if (!attendees.length) return res.status(400).json({error:'No attendee details are available yet, so an attendance PDF cannot be generated.'});
-  const safe = event.slug.replace(/[^a-z0-9-]/gi,'_');
-  try { const pdf=await makePdf(event,attendees); res.type('application/pdf').attachment(`${safe}-attendance.pdf`).send(pdf); }
-  catch (err) { console.error(err); res.status(500).json({error:'PDF generation failed.'}); }
+  return sendAttendancePdf(res, req.params.id, req.auth.province);
 });
 
 app.use((req,res,next)=>{if(req.method==='GET'&&req.accepts('html'))return sendPublicFile(req,res,path.join(PUBLIC_DIR,'404.html'),404);next();});

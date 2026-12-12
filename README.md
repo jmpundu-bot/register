@@ -6,16 +6,20 @@ The attendance PDF has been redesigned so that **all registered details for each
 Included columns:
 - No.
 - Full Name
+- Email Address
 - Gender
 - Designation
 - Organisation
 - Phone
 - NRC Number
 - District
+- GPS Location
 - Mobile Name
-- Live Photo (captured from the device camera)\n- Signature
+- Signature
+- Date / Time
+- Live Photo (captured from the device camera)
 
-Long text is kept on the same row using compact typography and ellipsis where necessary. The CAMFED Zambia logo remains in the header and as a light watermark on every PDF page.
+Long text is kept on the same row using compact typography and ellipsis where necessary. The CAMFED Zambia logo appears in the header and as a light watermark on every PDF page. The **Download PDF** button on admin and provincial-user event cards downloads the attendance register.
 
 ## Run
 ```cmd
@@ -57,7 +61,7 @@ Attendee personal records are automatically deleted three calendar months after 
 
 Cleanup runs when the server starts, on incoming requests, and once every 24 hours while the Node.js process remains running. Records with missing or invalid registration timestamps are left untouched rather than being deleted accidentally.
 
-**Hosting note:** event and attendee records are stored in Neon Postgres. Signatures and live photos are stored in Neon Object Storage. Generated PDFs are built in temporary local storage and downloaded on demand. Vercel does not guarantee continuously running timers, so use a scheduled cleanup job for reliable automatic deletion there.
+**Hosting note:** event and attendee records are stored in Neon Postgres. Signatures and live photos are stored in Neon Object Storage. Attendance PDFs are generated on demand and returned as downloadable PDF attachments. Vercel does not guarantee continuously running timers, so use a scheduled cleanup job for reliable automatic deletion there.
 
 ## Neon database setup
 

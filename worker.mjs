@@ -15,8 +15,28 @@ const { default: app } = await import('./server.js');
 // setup is deferred until an actual request has a live Worker context.
 app.listen(3000, '0.0.0.0');
 
+let pdfLogoLoad;
+async function ensurePdfLogo(request, assets) {
+  if (globalThis.CAMFED_PDF_LOGO) return;
+  if (!pdfLogoLoad) {
+    const logoUrl = new URL('/images/camfed-logo.png', request.url);
+    pdfLogoLoad = assets.fetch(new Request(logoUrl))
+      .then(async response => {
+        if (!response.ok) throw new Error(`Could not load the CAMFED logo for PDF generation (${response.status}).`);
+        globalThis.CAMFED_PDF_LOGO = Buffer.from(await response.arrayBuffer());
+      })
+      .catch(error => { pdfLogoLoad = null; throw error; });
+  }
+  return pdfLogoLoad;
+}
+
 export default {
   async fetch(request, env) {
+    const pathname = new URL(request.url).pathname;
+    if (/^\/api\/(?:admin|user)\/events\/[^/]+\/pdf$/.test(pathname)) {
+      try { await ensurePdfLogo(request, env.ASSETS); }
+      catch (error) { console.error('PDF logo unavailable; continuing without the logo:', error.message); }
+    }
     const response = await handleAsNodeRequest(3000, request);
     const assetPath = response.headers.get('x-camfed-public-asset');
 
