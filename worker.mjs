@@ -1,5 +1,4 @@
-// Cloudflare's Node HTTP bridge adapts the existing Express application to
-// the Workers fetch API. Keep application routes shared with local/Vercel use.
+// Cloudflare's Node HTTP bridge adapts the Express application to the Workers fetch API.
 import { handleAsNodeRequest } from 'cloudflare:node';
 import { env } from 'cloudflare:workers';
 

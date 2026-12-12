@@ -53,7 +53,7 @@ This distribution ZIP starts with an empty data store and does not include previ
 
 Attendees must capture a live photo with the device camera to register. Face, lighting, and clarity verification is not required. The photo is included as a **Live Photo** column in the generated A4 landscape attendance PDF. Existing attendee records without a photo have a blank photo cell.
 
-Camera access requires HTTPS on the deployed site (Vercel provides HTTPS) or localhost during local development. Explain to attendees why photos are collected and restrict access to the stored photos. Signature images and live photos are uploaded to a private Neon Object Storage bucket when configured. On Vercel, set `AWS_ENDPOINT_URL_S3`, `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `NEON_STORAGE_BUCKET`, and `AWS_REGION` from the Neon storage guide. The Neon credential needs `storage:read` and `storage:write` scopes. Keep the bucket private.
+Camera access requires HTTPS on the deployed site or localhost during local development. Explain to attendees why photos are collected and restrict access to the stored photos. Signatures and live photos are uploaded to a private Neon Object Storage bucket. Configure `AWS_ENDPOINT_URL_S3`, `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `NEON_STORAGE_BUCKET`, and `AWS_REGION` as Worker secrets. The Neon credential needs `storage:read` and `storage:write` scopes. Keep the bucket private.
 
 ## Automatic attendee data deletion after three months
 
@@ -61,7 +61,7 @@ Attendee personal records are automatically deleted three calendar months after 
 
 Cleanup runs when the server starts, on incoming requests, and once every 24 hours while the Node.js process remains running. Records with missing or invalid registration timestamps are left untouched rather than being deleted accidentally.
 
-**Hosting note:** event and attendee records are stored in Neon Postgres. Signatures and live photos are stored in Neon Object Storage. Attendance PDFs are generated on demand and returned as downloadable PDF attachments. Vercel does not guarantee continuously running timers, so use a scheduled cleanup job for reliable automatic deletion there.
+**Hosting note:** event and attendee records are stored in Neon Postgres. Signatures and live photos are stored in Neon Object Storage. Attendance PDFs are generated on demand and returned as downloadable PDF attachments. Configure scheduled cleanup for reliable automatic deletion in Cloudflare Workers.
 
 ## Neon database setup
 

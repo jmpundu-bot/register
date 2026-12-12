@@ -30,17 +30,13 @@ const ADMIN_PASSWORD = process.env.ADMIN_PASSWORD || 'ChangeThisPassword123!';
 const SESSION_SECRET = process.env.SESSION_SECRET || 'camfed-local-session-secret-change-me';
 
 const PUBLIC_DIR = path.join(ROOT, 'public');
-// Vercel's function bundle is read-only. Use its writable scratch directory
-// there, while keeping the existing project-local layout for local installs.
-const STORAGE_ROOT = process.env.CAMFED_STORAGE_DIR ||
-  (process.env.VERCEL ? path.join(require('os').tmpdir(), 'camfed-registration') : ROOT);
+const STORAGE_ROOT = process.env.CAMFED_STORAGE_DIR || ROOT;
 const DATA_DIR = path.join(STORAGE_ROOT, 'data');
 const SIG_DIR = path.join(STORAGE_ROOT, 'signatures');
-const PDF_DIR = path.join(STORAGE_ROOT, 'pdfs');
 const DATA_FILE = path.join(DATA_DIR, 'data.json');
-// Cloudflare's VFS keeps /tmp writable per isolate; create the same working
-// directories used by image and report handling before any request arrives.
-[DATA_DIR, SIG_DIR, PDF_DIR].forEach(dir => fs.mkdirSync(dir, { recursive: true }));
+// Cloudflare's VFS keeps /tmp writable per isolate; create storage folders
+// before handling requests. Attendance PDFs are generated in memory.
+[DATA_DIR, SIG_DIR].forEach(dir => fs.mkdirSync(dir, { recursive: true }));
 
 function sendPublicFile(req, res, filename, status = 200) {
   if (isCloudflareWorker) {
@@ -136,7 +132,7 @@ async function saveLivePhoto(dataUrl, attendeeId) {
   return storeImage(filename, buffer, `image/${ext === 'jpg' ? 'jpeg' : ext}`);
 }
 async function storeImage(filename, buffer, contentType) {
-  if (process.env.VERCEL || process.env.NEON_STORAGE_BUCKET || process.env.AWS_S3_BUCKET) {
+  if (process.env.NEON_STORAGE_BUCKET || process.env.AWS_S3_BUCKET) {
     await neonStorage.put(`attendees/${filename}`, buffer, contentType);
     return `attendees/${filename}`;
   }
@@ -148,7 +144,7 @@ async function storeImage(filename, buffer, contentType) {
   return filename;
 }
 async function getStoredImage(key) {
-  if (key && (key.startsWith('attendees/') || process.env.VERCEL)) return neonStorage.get(key);
+  if (key && key.startsWith('attendees/')) return neonStorage.get(key);
   return fs.readFileSync(path.join(SIG_DIR, path.basename(key)));
 }
 async function removeStoredImage(key) {
@@ -211,7 +207,6 @@ async function cleanupExpiredAttendees() {
   // regenerate a fresh PDF containing only attendees still within retention.
   for (const eventId of affectedEventIds) {
     const event = await db.getEventById(eventId);
-    if (event?.slug) deleteStoredFile(PDF_DIR, `${String(event.slug).replace(/[^a-z0-9-]/gi, '_')}-attendance.pdf`);
   }
   console.log(`Automatic retention cleanup deleted ${expired.length} attendee record(s) older than three calendar months.`);
   return expired.length;
@@ -598,9 +593,6 @@ app.delete('/api/admin/events/:id', requireAdmin, async (req,res) => {
   await db.deleteEvent(eventId);
 
   // Remove this event's generated attendance PDF, if one exists.
-  const safeSlug = String(event.slug || '').replace(/[^a-z0-9-]/gi, '_');
-  const pdfPath = path.join(PDF_DIR, `${safeSlug}-attendance.pdf`);
-  if (fs.existsSync(pdfPath)) fs.unlinkSync(pdfPath);
 
   res.json({ message: 'Event and its attendee records deleted.', deletedAttendees: removedAttendees.length });
 });
@@ -657,15 +649,19 @@ async function makePdf(event, attendees) {
   const logoBuffer = globalThis.CAMFED_PDF_LOGO || (fs.existsSync(logoPath) ? fs.readFileSync(logoPath) : null);
   return generateAttendancePdf(event, attendees, { logoBuffer, getImage: getStoredImage });
 }
-async function sendAttendancePdf(res, eventId, province) {
+async function sendAttendancePdf(req, res, eventId, province) {
+  let stage = 'event lookup';
   try {
     const event = await db.getEventById(eventId, province);
     if (!event) return res.status(404).json({ error: 'Event not found in this province.' });
+    stage = 'attendee lookup';
     const attendees = await attendeesForEvent(event.id);
     if (!attendees.length) return res.status(400).json({ error: 'No attendee details are available yet, so an attendance PDF cannot be generated.' });
 
     const safeSlug = String(event.slug || `event-${event.id}`).replace(/[^a-z0-9-]/gi, '_');
+    stage = 'PDF rendering';
     const pdf = await makePdf(event, attendees);
+    stage = 'download response';
     res.status(200);
     res.setHeader('Content-Type', 'application/pdf');
     res.setHeader('Content-Disposition', `attachment; filename="${safeSlug}-attendance.pdf"`);
@@ -673,12 +669,17 @@ async function sendAttendancePdf(res, eventId, province) {
     res.setHeader('X-Content-Type-Options', 'nosniff');
     return res.send(pdf);
   } catch (error) {
-    console.error(`Attendance PDF failed for event ${eventId}:`, error?.stack || error);
+    console.error(`Attendance PDF failed during ${stage} for event ${eventId}:`, error?.stack || error);
     if (res.headersSent) return;
-    return res.status(500).json({ error: 'PDF generation failed. Please try again.' });
+    const response = { error: 'PDF generation failed. Please try again.' };
+    if (req.auth?.role === 'admin') {
+      response.stage = stage;
+      response.detail = String(error?.message || error).slice(0, 300);
+    }
+    return res.status(500).json(response);
   }
 }
-app.get('/api/admin/events/:id/pdf', requireAdmin, async (req, res) => sendAttendancePdf(res, req.params.id, provinceForRequest(req)));
+app.get('/api/admin/events/:id/pdf', requireAdmin, async (req, res) => sendAttendancePdf(req, res, req.params.id, provinceForRequest(req)));
 
 // Provincial-user API: this namespace accepts only the independent user session.
 app.get('/api/user/events', requireUser, async (req,res) => res.json(await db.listEvents(req.auth.province)));
@@ -734,7 +735,7 @@ app.delete('/api/user/attendees/:id', requireUser, async (req,res) => {
   res.json({message:'Attendee deleted.'});
 });
 app.get('/api/user/events/:id/pdf', requireUser, async (req,res) => {
-  return sendAttendancePdf(res, req.params.id, req.auth.province);
+  return sendAttendancePdf(req, res, req.params.id, req.auth.province);
 });
 
 app.use((req,res,next)=>{if(req.method==='GET'&&req.accepts('html'))return sendPublicFile(req,res,path.join(PUBLIC_DIR,'404.html'),404);next();});
@@ -746,7 +747,7 @@ app.use((err, req, res, next) => {
   if (databaseInitializationError) {
     console.error('Request unavailable because Neon database initialization failed:', databaseInitializationError.message);
     return res.status(503).json({
-      error: 'The database is unavailable. Check DATABASE_URL in the Vercel project environment and confirm the Neon database is reachable.',
+      error: 'The database is unavailable. Check DATABASE_URL in the server environment and confirm the Neon database is reachable.',
     });
   }
 
@@ -766,20 +767,16 @@ app.use((err, req, res, next) => {
 });
 
 let server;
-// Vercel detects and invokes the exported Express app as a serverless function.
-// Local installations still start their own HTTP listener below.
+// Cloudflare imports the Express app and starts its Node HTTP bridge in worker.mjs.
 module.exports = app;
 if (!isCloudflareWorker) {
   ensureDatabase().then(async () => {
   await cleanupExpiredAttendees().catch(err => console.error('Initial attendee retention cleanup failed:', err.message));
   setInterval(() => cleanupExpiredAttendees().catch(err => console.error('Attendee retention check failed:', err.message)), RETENTION_CHECK_INTERVAL_MS).unref();
-  if (process.env.VERCEL) return;
   server = app.listen(PORT,()=>{console.log(`CAMFED Attendance System running at http://localhost:${PORT}`);console.log(`Admin: http://localhost:${PORT}/admin`);console.log(`Login username: ${ADMIN_USERNAME}`);console.log(`Login password: ${ADMIN_PASSWORD}`);});
 }).catch(err => {
   console.error('Could not initialize Neon database:', err.message);
-  // A serverless function can still serve /api/test and report the database
-  // failure. Local mode has no useful listener if initialization failed.
-  if (!process.env.VERCEL && !isCloudflareWorker) process.exitCode = 1;
+  process.exitCode = 1;
   });
 }
 function shutdown(){if (server) server.close(()=>process.exit(0)); else process.exit(0);}

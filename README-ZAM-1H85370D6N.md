@@ -29,7 +29,7 @@ npm start
 
 Open http://localhost:3000/
 
-The local server listens on all network interfaces, so it can also be opened from another device on the same network using the computer's LAN address and port 3000. For public access across different networks, deploy the app to a public HTTPS host such as Vercel and share that host's URL. Do not set `PUBLIC_BASE_URL` to `localhost` in a deployment; leave it empty to derive secure links from the incoming request, or set it to the deployment's canonical HTTPS URL.
+The local server listens on all network interfaces, so it can also be opened from another device on the same network using the computer's LAN address and port 3000. For public access across networks, deploy the app to Cloudflare Workers and use its HTTPS URL. Do not set PUBLIC_BASE_URL to localhost in a deployment; leave it empty to derive links from the incoming request, or set it to the deployment's canonical HTTPS URL.
 
 Choose **Admin Dashboard** for administrator access or **User Dashboard** for provincial accounts. They use separate login pages, session cookies, and API routes. Admin access requires the configured administrator username and password, or an admin account email and password; provincial access requires the account email, password, and assigned province. Logging into one dashboard does not replace or redirect the other dashboard's session. Only the original administrator (configured through `ADMIN_USERNAME` and `ADMIN_PASSWORD`) can create, edit, or delete additional admin accounts, and can create, edit, or delete provincial accounts. All admins can view both account lists, and all admins have the same event and attendee management permissions. Additional admin accounts use email addresses as usernames, and their passwords must be at least 10 characters. A user's email address is their username. Each provincial account is assigned to exactly one of the seven provinces; its event and attendee access is enforced by the server on every request. Provincial users can manage events and attendance only in their assigned province. Provincial passwords are stored as salted scrypt hashes.
 
@@ -55,7 +55,7 @@ This distribution ZIP starts with an empty data store and does not include previ
 
 Attendees must capture a live photo with the device camera to register. The registration page checks lighting and clarity, then detects a prominent face with MediaPipe running in the browser; it does not depend on the browser's native face detection API. A classic-script MediaPipe detector is used if the task module is unavailable. Registration remains blocked if photo quality or face detection cannot be verified. Detector assets load from jsDelivr and the MediaPipe model host, so those hosts must be reachable during registration. The photo is included as a **Live Photo** column in the generated A4 landscape attendance PDF. Existing attendee records without a photo have a blank photo cell.
 
-Camera access requires HTTPS on the deployed site (Vercel provides HTTPS) or localhost during local development. Explain to attendees why photos are collected and restrict access to the stored photos. Signature images and live photos are uploaded to a private Neon Object Storage bucket when configured. On Vercel, set `AWS_ENDPOINT_URL_S3`, `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `NEON_STORAGE_BUCKET`, and `AWS_REGION` from the Neon storage guide. The Neon credential needs `storage:read` and `storage:write` scopes. Keep the bucket private.
+Camera access requires HTTPS on the deployed site or localhost during local development. Explain to attendees why photos are collected and restrict access to the stored photos. Signatures and live photos are uploaded to a private Neon Object Storage bucket. Configure `AWS_ENDPOINT_URL_S3`, `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `NEON_STORAGE_BUCKET`, and `AWS_REGION` as Worker secrets. The Neon credential needs `storage:read` and `storage:write` scopes. Keep the bucket private.
 
 ## Automatic attendee data deletion after three months
 
@@ -63,7 +63,7 @@ Attendee personal records are automatically deleted three calendar months after 
 
 Cleanup runs when the server starts, on incoming requests, and once every 24 hours while the Node.js process remains running. Records with missing or invalid registration timestamps are left untouched rather than being deleted accidentally.
 
-**Hosting note:** event and attendee records are stored in Neon Postgres. Signatures and live photos are stored in Neon Object Storage. Attendance PDFs are generated on demand and returned as downloadable PDF attachments. Vercel does not guarantee continuously running timers, so use a scheduled cleanup job for reliable automatic deletion there.
+**Hosting note:** event and attendee records are stored in Neon Postgres. Signatures and live photos are stored in Neon Object Storage. Attendance PDFs are generated on demand and returned as downloadable PDF attachments. Configure scheduled cleanup for reliable automatic deletion in Cloudflare Workers.
 
 ## Neon database setup
 
@@ -77,7 +77,7 @@ The Neon serverless HTTP driver is designed for serverless requests and does not
 
 ### Keeping Neon available
 
-The app uses Neon's HTTP serverless driver, which opens a request for each query and lets Neon wake an idle compute when a query arrives. It does not hold a database socket open, so a socket keep-alive or application timer cannot reliably prevent sleep on Vercel. Database schema initialization retries transient failures and can be retried by later requests if the initial attempt fails.
+The app uses Neon's HTTP serverless driver, which opens a request for each query and lets Neon wake an idle compute when a query arrives. It does not hold a database socket open. Database schema initialization retries transient failures and can be retried by later requests if the initial attempt fails.
 
 To keep the compute continuously active, disable **Scale to zero** for the production branch's compute in the Neon Console (project → branch → **Computes** → **Edit**). Neon only allows disabling scale to zero on paid plans. On the Free plan the compute automatically sleeps after five minutes; on the Scale plan, increase the timeout if continuous activity is not required. Keeping a compute active increases compute usage and requires periodic manual restarts to pick up Neon compute image updates. See [Neon's scale-to-zero guide](https://neon.com/docs/guides/scale-to-zero-guide).
 

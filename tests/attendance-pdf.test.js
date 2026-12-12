@@ -78,6 +78,19 @@ test('keeps PDF generation alive when an uploaded attendee image is unavailable'
   assert.ok(pdf.length > 1000);
 });
 
+test('embeds valid stored signatures and live photos', async () => {
+  const record = { ...attendee(1), signature_file: 'signature.png', photo_file: 'photo.png' };
+  const pdf = await generateAttendancePdf(
+    { name: 'Images event', province: 'Lusaka', date: '2026-12-12', venue: 'Lusaka' },
+    [record],
+    { logoBuffer, getImage: async () => logoBuffer },
+  );
+
+  const source = pdf.toString('latin1');
+  assert.ok(source.startsWith('%PDF-'));
+  assert.ok((source.match(/\/Subtype \/Image/g) || []).length >= 2);
+});
+
 test('rejects empty registers with a useful error', async () => {
   await assert.rejects(
     generateAttendancePdf({ name: 'Empty event' }, []),
