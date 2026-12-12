@@ -236,11 +236,10 @@ app.locals.databaseReady = databaseReady;
 let databaseInitializationError = null;
 databaseReady.catch(err => { databaseInitializationError = err; });
 app.use((req, res, next) => {
-  // Keep the health endpoint available when database initialization itself
-  // fails so deployments can report the actual dependency failure.
-  if (req.path === '/api/test') return next();
-  // Wait for schema initialization, but keep retention work out of the request
-  // path. A transient storage/cleanup failure should not fail every API call.
+  // Serve pages and static files even if Neon schema initialization is
+  // unavailable. The primary administrator's login/session checks also work
+  // without a database round trip; other database-backed API routes wait here.
+  if (!req.path.startsWith('/api/') || ['/api/test', '/api/admin/login', '/api/admin/me', '/api/admin/logout'].includes(req.path)) return next();
   databaseReady.then(() => next(), next);
 });
 app.get('/api/test', async (req, res) => {
@@ -255,12 +254,14 @@ app.get('/api/test', async (req, res) => {
 
   try {
     await getSql()`SELECT 1`;
+    const schema = databaseInitializationError ? 'initialization failed' : 'ready';
+    if (databaseInitializationError) console.error('Neon schema initialization failed:', databaseInitializationError.message);
     try {
       await neonStorage.check();
-      res.json({ ok: true, database: 'connected', objectStorage: 'connected' });
+      res.status(databaseInitializationError ? 503 : 200).json({ ok: !databaseInitializationError, database: 'connected', schema, objectStorage: 'connected' });
     } catch (storageErr) {
       console.error('Neon Object Storage check failed:', storageErr.message);
-      res.status(503).json({ ok: false, database: 'connected', objectStorage: 'disconnected', error: 'Neon Object Storage is unavailable. Check the storage endpoint, bucket name, and credential scopes.' });
+      res.status(503).json({ ok: false, database: 'connected', schema, objectStorage: 'disconnected', error: 'Neon Object Storage is unavailable. Check the storage endpoint, bucket name, and credential scopes.' });
     }
   } catch (err) {
     console.error('Neon connection check failed:', err.message);

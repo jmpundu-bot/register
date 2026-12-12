@@ -41,21 +41,23 @@
     async function api(url, options = {}) {
       const response = await fetch(url, options);
       const data = await response.json().catch(() => ({}));
-      if (!response.ok) throw new Error(data.error || 'Request failed.');
+      if (!response.ok) { const error = new Error(data.error || 'Request failed.'); error.status = response.status; throw error; }
       return data;
     }
 
     async function openDashboard() {
       try {
         currentUser = await api('/api/user/me');
-        if (currentUser.role !== 'user') return window.location.replace('/admin');
+        if (currentUser.role !== 'user') return window.location.replace('/user');
         selectedProvince = currentUser.province;
         $('userIdentity').textContent = `${currentUser.username} · ${selectedProvince} Province`;
         $('provinceTitle').textContent = `${selectedProvince} Province Attendance`;
         $('userDashboard').hidden = false;
         await loadEvents();
-      } catch {
-        window.location.replace('/user');
+      } catch (error) {
+        if (error.status === 401) return window.location.replace('/user');
+        $('pageMessage').className = 'message error';
+        $('pageMessage').textContent = 'Dashboard services are temporarily unavailable. Check the database configuration, then try again.';
       }
     }
 
