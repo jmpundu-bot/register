@@ -657,6 +657,8 @@ function fitText(doc,text,x,y,width,options={}){
   doc.text(String(text??''),x,y,{width,height:options.height||20,ellipsis:true,align:options.align||'left',lineBreak:false,continued:false});
 }
 async function makePdf(event,attendees,filePath){
+  // Writable scratch directories can disappear between Worker requests.
+  await fs.promises.mkdir(PDF_DIR, { recursive: true });
   const doc=new PDFDocument({size:'A4',layout:'landscape',margins:{top:28,bottom:28,left:28,right:28},bufferPages:true});
   const stream=fs.createWriteStream(filePath);doc.pipe(stream);
   const logoPath=path.join(PUBLIC_DIR,'images','camfed-logo.png');
