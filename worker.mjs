@@ -1,7 +1,15 @@
 // Cloudflare's Node HTTP bridge adapts the existing Express application to
 // the Workers fetch API. Keep application routes shared with local/Vercel use.
 import { handleAsNodeRequest } from 'cloudflare:node';
-import app from './server.js';
+import { env } from 'cloudflare:workers';
+
+// Copy Cloudflare string bindings into Node's environment before loading the
+// CommonJS application, which reads these values during module initialization.
+for (const [key, value] of Object.entries(env)) {
+  if (typeof value === 'string') process.env[key] = value;
+}
+
+const { default: app } = await import('./server.js');
 
 // Start the Node HTTP bridge during Worker initialization. Database schema
 // setup is deferred until an actual request has a live Worker context.
