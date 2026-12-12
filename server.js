@@ -7,9 +7,12 @@ const db = require('./lib/db');
 const { getSql } = db;
 const neonStorage = require('./lib/neon-storage');
 const { createEprfWorkbook } = require('./lib/eprf-xlsx');
+// Wrangler bundles CommonJS modules into an ESM Worker where __dirname is not
+// defined. Workers initialize their virtual filesystem at /bundle.
+const ROOT = typeof __dirname === 'string' ? __dirname : process.cwd();
 
 // Load .env without requiring a native module or an extra dependency.
-const envPath = path.join(__dirname, '.env');
+const envPath = path.join(ROOT, '.env');
 if (fs.existsSync(envPath)) {
   for (const line of fs.readFileSync(envPath, 'utf8').split(/\r?\n/)) {
     const m = line.match(/^\s*([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.*)\s*$/);
@@ -24,7 +27,6 @@ const ADMIN_USERNAME = process.env.ADMIN_USERNAME || 'admin';
 const ADMIN_PASSWORD = process.env.ADMIN_PASSWORD || 'ChangeThisPassword123!';
 const SESSION_SECRET = process.env.SESSION_SECRET || 'camfed-local-session-secret-change-me';
 
-const ROOT = __dirname;
 const PUBLIC_DIR = path.join(ROOT, 'public');
 // Vercel's function bundle is read-only. Use its writable scratch directory
 // there, while keeping the existing project-local layout for local installs.
