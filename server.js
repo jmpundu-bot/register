@@ -139,7 +139,11 @@ async function storeImage(filename, buffer, contentType) {
     await neonStorage.put(`attendees/${filename}`, buffer, contentType);
     return `attendees/${filename}`;
   }
-  fs.writeFileSync(path.join(SIG_DIR, filename), buffer);
+  // Cloudflare's writable /tmp filesystem may not retain directories created
+  // during module initialization. Recreate the destination immediately before
+  // each write so uploads work even when the directory is absent.
+  await fs.promises.mkdir(SIG_DIR, { recursive: true });
+  await fs.promises.writeFile(path.join(SIG_DIR, filename), buffer);
   return filename;
 }
 async function getStoredImage(key) {
