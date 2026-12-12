@@ -7,9 +7,10 @@ const db = require('./lib/db');
 const { getSql } = db;
 const neonStorage = require('./lib/neon-storage');
 const { createEprfWorkbook } = require('./lib/eprf-xlsx');
-// Wrangler bundles CommonJS modules into an ESM Worker where __dirname is not
-// defined. Workers initialize their virtual filesystem at /bundle.
-const ROOT = typeof __dirname === 'string' ? __dirname : process.cwd();
+// Use the project working directory in Node and the Worker VFS working
+// directory (/bundle) in Cloudflare. Avoid __dirname, which Wrangler's bundle
+// validator treats as an unresolved global.
+const ROOT = process.cwd();
 
 // Load .env without requiring a native module or an extra dependency.
 const envPath = path.join(ROOT, '.env');
