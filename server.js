@@ -39,6 +39,15 @@ const PDF_DIR = path.join(STORAGE_ROOT, 'pdfs');
 const DATA_FILE = path.join(DATA_DIR, 'data.json');
 if (!isCloudflareWorker) [DATA_DIR, SIG_DIR, PDF_DIR].forEach(dir => fs.mkdirSync(dir, { recursive: true }));
 
+function sendPublicFile(req, res, filename, status = 200) {
+  if (isCloudflareWorker) {
+    const assetPath = `/${path.relative(PUBLIC_DIR, filename).replace(/\\/g, '/')}`;
+    res.setHeader('x-camfed-public-asset', assetPath);
+    return res.status(status).end();
+  }
+  return res.status(status).sendFile(filename);
+}
+
 function loadLegacyData() {
   if (isCloudflareWorker) return { nextEventId: 1, nextAttendeeId: 1, events: [], attendees: [] };
   if (!fs.existsSync(DATA_FILE)) return { nextEventId: 1, nextAttendeeId: 1, events: [], attendees: [] };
@@ -274,21 +283,21 @@ app.get('/api/test', async (req, res) => {
   }
 });
 
-app.get('/', (req, res) => res.sendFile(path.join(PUBLIC_DIR, 'index.html')));
-app.get('/admin', (req, res) => res.sendFile(path.join(PUBLIC_DIR, 'admin-login.html')));
+app.get('/', (req, res) => sendPublicFile(req, res, path.join(PUBLIC_DIR, 'index.html')));
+app.get('/admin', (req, res) => sendPublicFile(req, res, path.join(PUBLIC_DIR, 'admin-login.html')));
 app.get('/admin/dashboard', async (req, res) => {
-  if (!await activeAdmin(verifySession(getCookie(req, 'camfed_admin_session')))) return res.redirect('/admin');
-  res.sendFile(path.join(PUBLIC_DIR, 'admin.html'));
+  const identity = verifySession(getCookie(req, 'camfed_admin_session'));
+  if (identity?.role !== 'admin') return res.redirect('/admin');
+  sendPublicFile(req, res, path.join(PUBLIC_DIR, 'admin.html'));
 });
-app.get('/user', (req, res) => res.sendFile(path.join(PUBLIC_DIR, 'user-login.html')));
+app.get('/user', (req, res) => sendPublicFile(req, res, path.join(PUBLIC_DIR, 'user-login.html')));
 app.get('/user/dashboard', async (req, res) => {
   const identity = verifySession(getCookie(req, 'camfed_user_session'));
   if (identity?.role !== 'user') return res.redirect('/user');
-  if (!await db.getProvincialUser(identity.username)) return res.redirect('/user');
-  res.sendFile(path.join(PUBLIC_DIR, 'user-dashboard.html'));
+  sendPublicFile(req, res, path.join(PUBLIC_DIR, 'user-dashboard.html'));
 });
-app.get('/registration-success', (req, res) => res.sendFile(path.join(PUBLIC_DIR, 'success.html')));
-app.get('/registration-details', (req, res) => res.sendFile(path.join(PUBLIC_DIR, 'attendee-details.html')));
+app.get('/registration-success', (req, res) => sendPublicFile(req, res, path.join(PUBLIC_DIR, 'success.html')));
+app.get('/registration-details', (req, res) => sendPublicFile(req, res, path.join(PUBLIC_DIR, 'attendee-details.html')));
 app.get('/api/registration-details/:token', async (req, res) => {
   const token = String(req.params.token || '');
   if (!/^[a-f0-9]{64}$/.test(token)) return res.status(404).json({ error: 'Registration details could not be found.' });
@@ -303,11 +312,11 @@ app.get('/user-login.html', (req,res) => res.redirect('/user'));
 app.get('/user-dashboard.html', (req,res) => res.redirect('/user/dashboard'));
 app.get('/register', async (req, res) => {
   const event = await db.getLatestEvent();
-  return event ? res.redirect(`/register/${encodeURIComponent(event.slug)}`) : res.sendFile(path.join(PUBLIC_DIR, 'register.html'));
+  return event ? res.redirect(`/register/${encodeURIComponent(event.slug)}`) : sendPublicFile(req, res, path.join(PUBLIC_DIR, 'register.html'));
 });
 app.get('/register/:slug', async (req, res) => {
-  if (!await findEventBySlug(req.params.slug)) return res.status(404).sendFile(path.join(PUBLIC_DIR, '404.html'));
-  res.sendFile(path.join(PUBLIC_DIR, 'register.html'));
+  if (!await findEventBySlug(req.params.slug)) return sendPublicFile(req, res, path.join(PUBLIC_DIR, '404.html'), 404);
+  sendPublicFile(req, res, path.join(PUBLIC_DIR, 'register.html'));
 });
 app.use(express.static(PUBLIC_DIR));
 
@@ -750,7 +759,7 @@ app.get('/api/user/events/:id/pdf', requireUser, async (req,res) => {
   catch (err) { console.error(err); res.status(500).json({error:'PDF generation failed.'}); }
 });
 
-app.use((req,res,next)=>{if(req.method==='GET'&&req.accepts('html'))return res.status(404).sendFile(path.join(PUBLIC_DIR,'404.html'));next();});
+app.use((req,res,next)=>{if(req.method==='GET'&&req.accepts('html'))return sendPublicFile(req,res,path.join(PUBLIC_DIR,'404.html'),404);next();});
 app.use((err, req, res, next) => {
   if (res.headersSent) return next(err);
 
