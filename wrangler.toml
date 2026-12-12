@@ -2,6 +2,11 @@ name = "camfed-attendance-system"
 main = "worker.mjs"
 compatibility_date = "2026-12-12"
 compatibility_flags = ["nodejs_compat"]
+find_additional_modules = true
+
+[[rules]]
+type = "Data"
+globs = ["public/**/*.jpg", "public/**/*.png", "templates/**/*.xlsx"]
 
 [assets]
 directory = "./public"
@@ -9,6 +14,7 @@ binding = "ASSETS"
 
 [vars]
 CAMFED_CLOUDFLARE_WORKERS = "1"
+CAMFED_STORAGE_DIR = "/tmp/camfed-registration"
 # Set a canonical production URL here after attaching the intended domain.
 # PUBLIC_BASE_URL = "https://attendance.example.org"
 
