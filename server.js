@@ -656,14 +656,14 @@ function fitText(doc,text,x,y,width,options={}){
   doc.font(options.font||'Helvetica').fontSize(size);
   doc.text(String(text??''),x,y,{width,height:options.height||20,ellipsis:true,align:options.align||'left',lineBreak:false,continued:false});
 }
-async function makePdf(event,attendees,output){
+async function makePdf(event,attendees){
   const doc=new PDFDocument({size:'A4',layout:'landscape',margins:{top:28,bottom:28,left:28,right:28},bufferPages:true});
+  const chunks=[];
+  doc.on('data',chunk=>chunks.push(chunk));
   const pdfReady=new Promise((resolve,reject)=>{
-    output.once('finish',resolve);
-    output.once('error',reject);
+    doc.once('end',()=>resolve(Buffer.concat(chunks)));
     doc.once('error',reject);
   });
-  doc.pipe(output);
   const logoPath=path.join(PUBLIC_DIR,'images','camfed-logo.png');
 
   // A4 landscape printable width = 842 - 56 = 786 points.
@@ -748,9 +748,9 @@ async function makePdf(event,attendees,output){
     doc.font('Helvetica').fontSize(7).text(`CAMFED Attendance Register  |  Page ${i+1} of ${range.count}`,28,550,{width:785,align:'center'});
   }
   doc.end();
-  await pdfReady;
+  return pdfReady;
 }
-app.get('/api/admin/events/:id/pdf',requireAdmin,async(req,res)=>{const province=provinceForRequest(req);const e=province&&await db.getEventById(req.params.id,province);if(!e)return res.status(404).json({error:'Event not found in this province.'});const a=await attendeesForEvent(e.id);if(!a.length)return res.status(400).json({error:'No attendee details are available yet, so an attendance PDF cannot be generated.'});const safe=e.slug.replace(/[^a-z0-9-]/gi,'_');try{res.type('application/pdf').attachment(`${safe}-attendance.pdf`);await makePdf(e,a,res);}catch(err){console.error('Attendance PDF generation failed:',err?.stack||err);if(!res.headersSent)res.status(500).json({error:'PDF generation failed.'});else res.destroy(err);}});
+app.get('/api/admin/events/:id/pdf',requireAdmin,async(req,res)=>{const province=provinceForRequest(req);const e=province&&await db.getEventById(req.params.id,province);if(!e)return res.status(404).json({error:'Event not found in this province.'});const a=await attendeesForEvent(e.id);if(!a.length)return res.status(400).json({error:'No attendee details are available yet, so an attendance PDF cannot be generated.'});const safe=e.slug.replace(/[^a-z0-9-]/gi,'_');try{const pdf=await makePdf(e,a);res.type('application/pdf').attachment(`${safe}-attendance.pdf`).send(pdf);}catch(err){console.error(err);res.status(500).json({error:'PDF generation failed.'});}});
 
 // Provincial-user API: this namespace accepts only the independent user session.
 app.get('/api/user/events', requireUser, async (req,res) => res.json(await db.listEvents(req.auth.province)));
@@ -811,8 +811,8 @@ app.get('/api/user/events/:id/pdf', requireUser, async (req,res) => {
   const attendees = await attendeesForEvent(event.id);
   if (!attendees.length) return res.status(400).json({error:'No attendee details are available yet, so an attendance PDF cannot be generated.'});
   const safe = event.slug.replace(/[^a-z0-9-]/gi,'_');
-  try { res.type('application/pdf').attachment(`${safe}-attendance.pdf`); await makePdf(event,attendees,res); }
-  catch (err) { console.error('Attendance PDF generation failed:',err?.stack||err); if(!res.headersSent)res.status(500).json({error:'PDF generation failed.'});else res.destroy(err); }
+  try { const pdf=await makePdf(event,attendees); res.type('application/pdf').attachment(`${safe}-attendance.pdf`).send(pdf); }
+  catch (err) { console.error(err); res.status(500).json({error:'PDF generation failed.'}); }
 });
 
 app.use((req,res,next)=>{if(req.method==='GET'&&req.accepts('html'))return sendPublicFile(req,res,path.join(PUBLIC_DIR,'404.html'),404);next();});
