@@ -264,13 +264,14 @@ app.get('/api/test', async (req, res) => {
   try {
     await getSql()`SELECT 1`;
     const schema = databaseInitializationError ? 'initialization failed' : 'ready';
+    const schemaErrorCode = databaseInitializationError ? (databaseInitializationError.code || 'UNKNOWN') : null;
     if (databaseInitializationError) console.error('Neon schema initialization failed:', databaseInitializationError.message);
     try {
       await neonStorage.check();
-      res.status(databaseInitializationError ? 503 : 200).json({ ok: !databaseInitializationError, database: 'connected', schema, objectStorage: 'connected' });
+      res.status(databaseInitializationError ? 503 : 200).json({ ok: !databaseInitializationError, database: 'connected', schema, schemaErrorCode, objectStorage: 'connected' });
     } catch (storageErr) {
       console.error('Neon Object Storage check failed:', storageErr.message);
-      res.status(503).json({ ok: false, database: 'connected', schema, objectStorage: 'disconnected', error: 'Neon Object Storage is unavailable. Check the storage endpoint, bucket name, and credential scopes.' });
+      res.status(503).json({ ok: false, database: 'connected', schema, schemaErrorCode, objectStorage: 'disconnected', error: 'Neon Object Storage is unavailable. Check the storage endpoint, bucket name, and credential scopes.' });
     }
   } catch (err) {
     console.error('Neon connection check failed:', err.message);
