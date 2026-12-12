@@ -1,0 +1,17 @@
+name = "camfed-attendance-system"
+main = "worker.mjs"
+compatibility_date = "2026-12-12"
+compatibility_flags = ["nodejs_compat"]
+
+[assets]
+directory = "./public"
+binding = "ASSETS"
+
+[vars]
+# Set a canonical production URL here after attaching the intended domain.
+# PUBLIC_BASE_URL = "https://attendance.example.org"
+
+# Configure encrypted values with `npx wrangler secret put NAME`:
+# DATABASE_URL, SESSION_SECRET, ADMIN_USERNAME, ADMIN_PASSWORD,
+# REDIS_REST_URL, REDIS_REST_TOKEN, AWS_ENDPOINT_URL_S3,
+# AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY, NEON_STORAGE_BUCKET, AWS_REGION

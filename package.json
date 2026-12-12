@@ -1,0 +1,21 @@
+{
+  "name": "camfed-attendance-system",
+  "version": "2.0.0",
+  "description": "CAMFED attendance registration system without native SQLite dependencies.",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js",
+    "dev": "node --watch server.js",
+    "cf:dev": "npx wrangler dev",
+    "cf:deploy": "npx wrangler deploy"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "dependencies": {
+    "@neondatabase/serverless": "^1.2.0",
+    "@vercel/blob": "^2.4.0",
+    "express": "^5.1.0",
+    "pdfkit": "^0.17.2"
+  }
+}
