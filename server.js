@@ -265,13 +265,23 @@ app.get('/api/test', async (req, res) => {
     await getSql()`SELECT 1`;
     const schema = databaseInitializationError ? 'initialization failed' : 'ready';
     const schemaErrorCode = databaseInitializationError ? (databaseInitializationError.code || 'UNKNOWN') : null;
+    const schemaErrorHint = databaseInitializationError
+      ? (() => {
+          const message = String(databaseInitializationError.message || '').toLowerCase();
+          if (/duplicate key|unique constraint/.test(message)) return 'Existing duplicate records block a required uniqueness constraint.';
+          if (/permission denied|must be owner|insufficient privilege/.test(message)) return 'The database role lacks permission to initialize the application schema.';
+          if (/does not exist|undefined table|undefined column/.test(message)) return 'The database schema does not match the application schema.';
+          if (/timeout|fetch failed|connection/.test(message)) return 'The database schema request failed to connect reliably.';
+          return 'Schema setup failed; inspect the Worker runtime logs.';
+        })()
+      : null;
     if (databaseInitializationError) console.error('Neon schema initialization failed:', databaseInitializationError.message);
     try {
       await neonStorage.check();
-      res.status(databaseInitializationError ? 503 : 200).json({ ok: !databaseInitializationError, database: 'connected', schema, schemaErrorCode, objectStorage: 'connected' });
+      res.status(databaseInitializationError ? 503 : 200).json({ ok: !databaseInitializationError, database: 'connected', schema, schemaErrorCode, schemaErrorHint, objectStorage: 'connected' });
     } catch (storageErr) {
       console.error('Neon Object Storage check failed:', storageErr.message);
-      res.status(503).json({ ok: false, database: 'connected', schema, schemaErrorCode, objectStorage: 'disconnected', error: 'Neon Object Storage is unavailable. Check the storage endpoint, bucket name, and credential scopes.' });
+      res.status(503).json({ ok: false, database: 'connected', schema, schemaErrorCode, schemaErrorHint, objectStorage: 'disconnected', error: 'Neon Object Storage is unavailable. Check the storage endpoint, bucket name, and credential scopes.' });
     }
   } catch (err) {
     console.error('Neon connection check failed:', err.message);
